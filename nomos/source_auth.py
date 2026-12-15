@@ -35,6 +35,36 @@ class _LoginForm(HTMLParser):
             self.inside = False
 
 
+def _prompt_password():
+    prompt = "Пароль MaxPatrol: "
+    if sys.platform != "win32":
+        return getpass.getpass(prompt)
+
+    # В некоторых псевдотерминалах Windows посимвольный ввод getwch()
+    # теряет спецсимволы. Читаем целую строку с выключенным эхом.
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    mode = wintypes.DWORD()
+    if not kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+        raise OSError("Не удалось получить режим консоли для скрытого ввода.")
+    line_input, echo_input = 0x0002, 0x0004
+    try:
+        if not kernel.SetConsoleMode(handle, (mode.value | line_input) & ~echo_input):
+            raise OSError("Не удалось отключить отображение пароля.")
+        print(prompt, end="", file=sys.stderr, flush=True)
+        return sys.stdin.readline().rstrip("\r\n")
+    finally:
+        if not kernel.SetConsoleMode(handle, mode.value):
+            raise OSError("Не удалось восстановить режим консоли.")
+        print(file=sys.stderr, flush=True)
+
+
 def credentials(env):
     token = (env.get("personal_token") or env.get("mc_token") or "").strip()
     if token:
@@ -46,7 +76,7 @@ def credentials(env):
         raise ValueError("В configs/.config.env укажите PERSONAL_TOKEN или LOGIN.")
     password = env.get("password")
     if not password and sys.stdin.isatty():
-        password = getpass.getpass("Пароль MaxPatrol: ")
+        password = _prompt_password()
     if not password:
         raise ValueError("Укажите PASSWORD или запустите в терминале для скрытого ввода.")
     return "", login, password

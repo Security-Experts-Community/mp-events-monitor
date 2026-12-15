@@ -1,3 +1,4 @@
+import sys
 from unittest.mock import Mock, patch
 
 import pytest
@@ -24,9 +25,50 @@ def test_token_has_priority_and_does_not_send_password():
         http.assert_not_called()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console")
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_windows_password_line_and_restore(monkeypatch, capsys, interrupt):
+    from unittest.mock import call
+
+    from nomos.source_auth import _prompt_password
+
+    stream = Mock()
+    stream.readline.side_effect = KeyboardInterrupt if interrupt else None
+    stream.readline.return_value = " 321@TestCase!_#%$^&*()-+= я \r\n"
+    monkeypatch.setattr("sys.stdin", stream)
+    with patch("ctypes.WinDLL") as dll, patch("msvcrt.get_osfhandle", return_value=77):
+        kernel = dll.return_value
+
+        def get_mode(handle, mode):
+            mode._obj.value = 503
+            return True
+
+        kernel.GetConsoleMode.side_effect = get_mode
+        if interrupt:
+            with pytest.raises(KeyboardInterrupt):
+                _prompt_password()
+        else:
+            assert _prompt_password() == " 321@TestCase!_#%$^&*()-+= я "
+        assert kernel.SetConsoleMode.call_args_list == [call(77, 499), call(77, 503)]
+        assert "TestCase" not in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console")
+def test_windows_refuses_visible_password(monkeypatch):
+    from nomos.source_auth import _prompt_password
+
+    stream = Mock()
+    monkeypatch.setattr("sys.stdin", stream)
+    with patch("ctypes.WinDLL") as dll, patch("msvcrt.get_osfhandle", return_value=77):
+        dll.return_value.SetConsoleMode.side_effect = [False, True]
+        with pytest.raises(OSError, match="отключить"):
+            _prompt_password()
+        stream.readline.assert_not_called()
+
+
 def test_hidden_prompt_only_in_terminal(monkeypatch):
     monkeypatch.setattr("sys.stdin", Mock(isatty=lambda: True))
-    with patch("getpass.getpass", return_value=" x y ") as prompt:
+    with patch("nomos.source_auth._prompt_password", return_value=" x y ") as prompt:
         assert credentials({"login": "user"}) == ("", "user", " x y ")
         prompt.assert_called_once()
     monkeypatch.setattr("sys.stdin", Mock(isatty=lambda: False))
