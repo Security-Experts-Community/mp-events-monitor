@@ -11,6 +11,8 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
+from nomos.source_diagnostics import RequestFailure, server_reason
+
 
 class _LoginForm(HTMLParser):
     def __init__(self):
@@ -119,10 +121,15 @@ def authenticate(session, host, auth, verify, timeout):
                         method, kwargs = "GET", {}
                     continue
                 if not 200 <= response.status_code < 300:
-                    raise RuntimeError(
-                        f"Ошибка входа в MaxPatrol на порту {urlsplit(url).port or 443} "
-                        f"(HTTP {response.status_code}). "
-                        "Проверьте LOGIN, пароль и доступ к службе единого входа."
+                    reason = server_reason(response, session, private=(login, password), auth=True)
+                    stage = (
+                        "проверка учётной записи"
+                        if urlsplit(url).path == "/ui/login"
+                        else "единый вход"
+                    )
+                    raise RequestFailure(
+                        f"Вход в MaxPatrol · {stage} · {method} · порт {urlsplit(url).port or 443}"
+                        f" · HTTP {response.status_code}. {reason}"
                     )
                 return url, response.text
         raise RuntimeError("Слишком много перенаправлений при входе в MaxPatrol.")

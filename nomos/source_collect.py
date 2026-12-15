@@ -11,8 +11,10 @@ from pathlib import Path
 
 import requests
 
+from nomos.source_diagnostics import RequestFailure, server_reason
 from nomos.source_eps import LIMITS, PDQL, Inventory, clean, integer, stamp, summarize
 
+ENDPOINT = "/api/events/v3/events/aggregation"
 CONTROL = "select(time) | group(agg: COUNT(*) as CNT)"
 log = logging.getLogger("NomosSources")
 
@@ -35,33 +37,38 @@ def periods(start, end, minutes):
 
 def aggregate(session, host, start, end, verify, timeout, statement, limit):
     with session.post(
-        f"https://{host}/api/events/v3/events/aggregation",
+        f"https://{host}{ENDPOINT}",
         params={"groupId": "-1", "limit": limit},
         json={"filter": statement, "timeFrom": start, "timeTo": end},
         timeout=(10, timeout),
         verify=verify,
         allow_redirects=False,
     ) as response:
-        if response.status_code in {408, 504}:
-            raise HeavyWindow(f"Тайм-аут SIEM, HTTP {response.status_code}")
-        if response.status_code == 429 or response.status_code >= 500:
-            raise Retryable(f"SIEM вернула HTTP {response.status_code}")
-        if response.status_code != 200:
-            raise RuntimeError(
-                f"SIEM вернула HTTP {response.status_code}. Проверьте адрес, права и запрос."
-            )
+        status = response.status_code
+        if status != 200:
+            reason = server_reason(response, session)
+            error = f"HTTP {status}. {reason}"
+            if status in {408, 504}:
+                raise HeavyWindow(error)
+            if status == 429 or status >= 500:
+                raise Retryable(error)
+            raise RequestFailure(error)
         try:
             result = response.json()
         except ValueError as exc:
-            raise Retryable("SIEM вернула некорректный JSON") from exc
-    if (
-        not isinstance(result, dict)
-        or result.get("errors")
-        or not isinstance(result.get("rows"), list)
-    ):
-        raise Retryable("Ошибка агрегации или неполный ответ SIEM")
-    if type(result.get("hasMoreResults")) is not bool:
-        raise Retryable("Нет признака полноты ответа SIEM")
+            raise Retryable(
+                f"HTTP 200. Некорректный JSON. {server_reason(response, session)}"
+            ) from exc
+        if not isinstance(result, dict):
+            raise Retryable("HTTP 200. Ожидался объект JSON с результатом агрегации.")
+        if result.get("errors") or result.get("error"):
+            reason = server_reason(response, session, document=result)
+            raise Retryable(f"HTTP 200. Ошибка агрегации. {reason}")
+        if not isinstance(result.get("rows"), list):
+            reason = server_reason(response, session, document=result)
+            raise Retryable(f"HTTP 200. Нет массива rows. {reason}")
+        if type(result.get("hasMoreResults")) is not bool:
+            raise Retryable("HTTP 200. Нет признака полноты ответа SIEM (hasMoreResults).")
     return result["rows"], result["hasMoreResults"]
 
 
@@ -175,7 +182,25 @@ def collect(
         if progress:
             progress(i, len(windows), "COUNT(*)" if statement == CONTROL else "Группировка")
         time.sleep(pause)
-        return aggregate(session, host, lo, hi, verify, timeout, statement, limit)
+        try:
+            return aggregate(session, host, lo, hi, verify, timeout, statement, limit)
+        except (RequestFailure, Retryable, requests.RequestException) as exc:
+            log.info("Параметры запроса · timeFrom=%d timeTo=%d · PDQL %s", lo, hi, statement)
+            context = (
+                f"Окно {i + 1}/{len(windows)} · {operation} · {stamp(lo)} — {stamp(hi)} UTC"
+                f"\nPOST {ENDPOINT}?groupId=-1&limit={limit} · "
+            )
+            if isinstance(exc, (RequestFailure, Retryable)):
+                raise type(exc)(context + str(exc)) from exc
+            if isinstance(exc, requests.exceptions.SSLError):
+                raise RequestFailure(context + "Ошибка TLS при обращении к SIEM.") from exc
+            if isinstance(exc, requests.ReadTimeout):
+                raise HeavyWindow(context + f"Нет ответа за {timeout} с.") from exc
+            if isinstance(exc, requests.ConnectTimeout):
+                raise Retryable(context + "Соединение с SIEM не установлено за 10 с.") from exc
+            if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+                raise Retryable(context + type(exc).__name__) from exc
+            raise RequestFailure(context + type(exc).__name__) from exc
 
     for i, (lo, hi) in enumerate(windows):
         began = time.monotonic()
@@ -213,8 +238,10 @@ def collect(
                         get_interval = split_interval
                         log.info("Повтор по половинам интервала без изменения его границ")
                     if attempt == 2:
-                        raise RuntimeError(
-                            "Интервал не подтверждён. Итоговый отчёт не создан. Используйте resume."
+                        reason = str(exc) if isinstance(exc, Retryable) else type(exc).__name__
+                        raise RequestFailure(
+                            f"Интервал не подтверждён после трёх попыток. {reason}\n"
+                            "Итоговый отчёт не создан. Используйте resume."
                         ) from exc
                     if progress:
                         progress(i, len(windows), f"Повтор {attempt + 2}/3")
