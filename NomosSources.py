@@ -18,6 +18,7 @@ from urllib3.exceptions import InsecureRequestWarning
 
 from nomos.source_auth import authenticate, credentials, logout
 from nomos.source_collect import checkpoint, collect, save
+from nomos.source_diagnostics import RequestFailure
 from nomos.source_eps import stamp
 from nomos.source_progress import ProgressConsole
 from nomos.source_report import save_report
@@ -200,7 +201,9 @@ def run(argv):
                 )
             log.info("Формирую книгу Excel")
             save_report(dest, data, host, start, end, audit)
-        except (Exception, KeyboardInterrupt):
+        except (Exception, KeyboardInterrupt) as exc:
+            if isinstance(exc, RequestFailure):
+                log.error("%s\nЖурнал: %s", exc, (folder / (name + ".log")).resolve())
             if not auth[0]:
                 logout(session, host, verify)
             raise
@@ -223,6 +226,9 @@ def main():
     except KeyboardInterrupt:
         logging.warning("Сбор прерван. Путь для resume указан в журнале.")
         return 130
+    except RequestFailure:
+        # Уже показали причину до запроса выхода.
+        return 1
     except requests.exceptions.SSLError:
         logging.error("Проверка TLS не пройдена. Проверьте сертификат сервера и цепочку доверия.")
     except requests.RequestException as exc:
