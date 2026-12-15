@@ -42,7 +42,7 @@ Write-Host "Ставлю зависимости" -ForegroundColor Cyan
 & $venvPython -m pip install -r requirements.txt --quiet
 # Сборщик прогоняет тесты, значит нужен pytest и остальное из [dev]
 & $venvPython -m pip install -e ".[dev]" --quiet
-& $venvPython -m pip install pyinstaller --quiet
+& $venvPython -m pip install -r requirements_build.txt --quiet  # pyinstaller, tzdata
 if ($LASTEXITCODE -ne 0) { throw "не удалось установить зависимости" }
 
 Write-Host "Собираю поставку" -ForegroundColor Cyan

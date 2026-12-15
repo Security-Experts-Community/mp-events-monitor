@@ -45,10 +45,14 @@ READ_ME = """Nomos CLI
 
 Перед первым запуском заполните доступ к MaxPatrol:
 скопируйте configs\\example.config.env в configs\\.config.env
-и впишите MPX_HOST и токен.
+и впишите HOST и PERSONAL_TOKEN.
+Сохраните предыдущие отчёты отдельно. По умолчанию out очищается.
+Описание работы с правилами заказчика и разбор результатов есть в README.md.
 
 При запуске программа создаст недостающие шаблоны configs\\ рядом с EXE.
-Первый прогон выгружает БЗ стенда, следующие читают кеш.
+Python, pip, 7-Zip и подключение к интернету не нужны.
+Запуск без аргументов каждый раз выгружает БЗ, строит связи и начинает проверку.
+Для работы с SIEM нужен доступ к стенду. Отправка отчётов наружу отключена.
     {exe} kb_mode=refresh              обновить экспертизу перед прогоном
     {exe} kb_mode=auto kb_only=true    подготовить конфиги без прогона
     {exe} kb_mode=offline kb_file=content.kb kb_only=true   без сети и пароля
@@ -144,6 +148,9 @@ def assemble(exe: Path, target_dir: Path) -> Path:
             continue  # секрет заполняется на месте
         shutil.copy2(path, target_dir / "configs" / path.name)
         copied += 1
+    for name in ("README.md", "README_CLI.md", "LICENSE"):
+        if (ROOT / name).is_file():
+            shutil.copy2(ROOT / name, target_dir / name)
     (target_dir / "README.txt").write_text(
         READ_ME.format(exe=exe.name, built=datetime.now().strftime("%Y-%m-%d %H:%M")),
         encoding="utf-8",

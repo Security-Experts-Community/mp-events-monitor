@@ -41,7 +41,6 @@ from lib.get_token import MPXAuthenticator
 from lib.kb_checker import KB_Checker
 from lib.policies_checker import EventPolicies
 from lib.settings_checker import Settings, check_group_id
-from lib.test_bot import archive_upload
 from lib.xlsx_unified import XlsxUnited
 from nomos import init_debug_harness, kb_content
 from nomos.autofinish import finalize_last_run
@@ -329,9 +328,7 @@ class MaxPatrolEventsMonitor:
                 continue
 
             self.statistic["|Asset_filters|"][assets_filter] = aw.statistic
-            self.statistic["|Asset_filters|"][assets_filter]["PDQL"] = assets_filters[
-                assets_filter
-            ]["PDQL"]
+            self.statistic["|Asset_filters|"][assets_filter]["PDQL"] = aw.pdql
         return assets_filters
 
     def unified_report(self, assets_filters, bad_assets={}):
@@ -435,31 +432,35 @@ if __name__ == "__main__":
             mem.logger.info(f"Dump telemetry file in {stat_file_path.absolute()}")
             json.dump(mem.statistic, stat, ensure_ascii=False, indent=4)
 
-        if mem.settings.telemetry != "no":
-            archive_upload(stat_file_path)
-            mem.logger.info(
-                f"File {stat_file_path.absolute()} was sent to storage.ptsecurity.com"
-            )
-        if mem.settings.telemetry == "all":
-            archive_upload(mem.settings.out_folder, stat_file_path)
-            mem.logger.info(
-                f"Folder {mem.settings.out_folder.absolute()} was sent to storage.ptsecurity.com"
-            )
-        if mem.settings.telemetry == "no":
-            user_choice = (
-                input("Upload archive to storage.ptsecurity.com? (Y/N): ").strip().upper()
-            )
-            if user_choice == "Y":
-                report_type = (
-                    input("Short or full report? (F - full / other - simplified): ")
-                    .strip()
-                    .upper()
+        if getattr(sys, "frozen", False):
+            mem.logger.info("Готово. Отчёты сохранены в %s", mem.settings.out_folder.resolve())
+        else:
+            from lib.test_bot import archive_upload
+            if mem.settings.telemetry != "no":
+                archive_upload(stat_file_path)
+                mem.logger.info(
+                    f"File {stat_file_path.absolute()} was sent to storage.ptsecurity.com"
                 )
+            if mem.settings.telemetry == "all":
+                archive_upload(mem.settings.out_folder, stat_file_path)
+                mem.logger.info(
+                    f"Folder {mem.settings.out_folder.absolute()} was sent to storage.ptsecurity.com"
+                )
+            if mem.settings.telemetry == "no":
+                user_choice = (
+                    input("Upload archive to storage.ptsecurity.com? (Y/N): ").strip().upper()
+                )
+                if user_choice == "Y":
+                    report_type = (
+                        input("Short or full report? (F - full / other - simplified): ")
+                        .strip()
+                        .upper()
+                    )
 
-                if report_type == "F":
-                    archive_upload(mem.settings.out_folder, stat_file_path)
-                else:
-                    archive_upload(stat_file_path)
+                    if report_type == "F":
+                        archive_upload(mem.settings.out_folder, stat_file_path)
+                    else:
+                        archive_upload(stat_file_path)
     except SystemExit as exc:
         _run_failed = exc.code not in (0, None)
         raise

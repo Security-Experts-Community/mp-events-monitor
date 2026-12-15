@@ -106,8 +106,8 @@ def prepare(settings, auth=None):
     )
     key = hashlib.sha256(FORMAT + source.encode() + inputs).hexdigest()
     root = CACHE / key
-    existing = _cached(root)
-    if existing and settings.kb_mode != "refresh":
+    existing = None if settings.kb_mode == "refresh" else _cached(root)
+    if existing:
         log.info("Используется кеш БЗ %s", existing)
         return existing / "event_policies.json"
 
@@ -127,6 +127,12 @@ def prepare(settings, auth=None):
             )
         checks = {name: _digest(configs / name) for name in FILES}
         (configs / "checksums.json").write_text(json.dumps(checks), encoding="utf-8")
+        # Даже при неизменном контенте refresh заново строит связи. Не копим
+        # одинаковые версии на диске после каждого запуска.
+        previous = _cached(root)
+        if previous and checks == json.loads((previous / "checksums.json").read_text("utf-8")):
+            log.info("Конфиги БЗ проверены, изменений нет: %s", previous)
+            return previous / "event_policies.json"
         version = uuid4().hex
         result = root / version
         configs.rename(result)
@@ -140,7 +146,8 @@ def prepare(settings, auth=None):
 def use_export(settings):
     # Явные параметры оператора имеют приоритет над автоматической загрузкой.
     return (
-        settings.kb_mode != "auto"
+        settings.kb_mode == "offline"
+        or (settings.kb_mode == "refresh" and "kb_mode" in settings.model_fields_set)
         or settings.kb_only
         or (settings.kb_check_mode and "event_policies_file" not in settings.model_fields_set)
     )

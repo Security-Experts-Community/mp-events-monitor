@@ -101,7 +101,7 @@ class Settings(BaseSettings, **base_params):
         description='Режим работы скрипта (см. раздел "Режимы работы")',
     )
     kb_mode: Literal["auto", "refresh", "offline"] = Field(
-        default="auto", description="Источник БЗ: кеш стенда, новая выгрузка или архив"
+        default="refresh", description="Перед прогоном обновить БЗ (refresh), взять кеш (auto) или архив (offline)"
     )
     kb_file: Optional[FilePath] = Field(default=None, description="Архив .kb или .zip для offline")
     kb_only: bool = Field(default=False, description="Только подготовить конфиги без прогона")
@@ -262,6 +262,8 @@ class Settings(BaseSettings, **base_params):
     def valid_group_and_folder_prepare(self):
         if self.kb_only:
             return self
+        if getattr(sys, "frozen", False) and self.dl_mode:
+            raise ValueError("Автономная сборка работает с MaxPatrol SIEM. Отключите dl_mode.")
         if not check_group_id(self.mpx_group, "in configs/.config.env mpx_group"):
             sys.exit(1)
         logging.basicConfig(level=self.logging_level)

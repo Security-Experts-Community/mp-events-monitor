@@ -141,6 +141,8 @@ def test_auto_refresh_and_recovery(env):
     assert kb.prepare(env, auth) == first
     response.status_code = 200
     env.kb_mode = "refresh"
+    assert kb.prepare(env, auth) == first
+    response.iter_content.return_value = [sample("Refreshed")]
     second = kb.prepare(env, auth)
     assert first != second
     env.kb_mode = "auto"
@@ -274,3 +276,129 @@ def test_queries_invalidate_cache(env):
     new = kb.prepare(env)
     assert new != old
     assert list(json.loads(new.read_text(encoding="utf-8"))) == ["local"]
+
+
+def test_default_launch_rebuilds_and_starts_audit(env, monkeypatch):
+    from lib.settings_checker import Settings
+
+    for name in (
+        "event_policies.json",
+        "asset_ids.txt",
+        "assets_filters.json",
+        "dynamic_groups.txt",
+        "bad_asset_file.json",
+    ):
+        (Path("configs") / name).touch()
+    Path("configs/.config.env").write_text(
+        "HOST=example.test\nPERSONAL_TOKEN=local_fixture\n", encoding="utf-8"
+    )
+    exports = []
+
+    def export(settings, auth, target):
+        exports.append(settings.mpx_host)
+        target.write_bytes(sample(f"Revision{len(exports)}"))
+
+    monkeypatch.setattr(kb, "export", export)
+    for i in (1, 2):
+        settings = Settings(_cli_parse_args=[])
+        assert settings.kb_mode == "refresh"
+        assert not settings.kb_only and settings.kb_check_mode
+        assert kb.use_export(settings)
+        policy = kb.prepare(settings)
+        assert f"Revision{i}" in policy.read_text(encoding="utf-8")
+    cached = Settings(_cli_parse_args=["--kb_mode=auto"])
+    assert kb.prepare(cached) == policy
+    assert exports == ["example.test", "example.test"]
+
+
+def test_catalog_name_matches_live_rule_by_id_after_rename(env):
+    from nomos.kb_presence import NOT_INSTALLED, absent_expertise
+
+    policies = kb.prepare(env)
+    catalog = json.loads((policies.parent / "catalog.json").read_bytes())
+    checker = KB_Checker.__new__(KB_Checker)
+    checker.package_by_id = catalog["packages"]
+    checker.rule_names_by_id = catalog["rule_names"]
+    records = [
+        {"ObjectId": "LOC-CR-3", "SystemName": "Example", "DeploymentStatuses": {}},
+        {"ObjectId": "LOC-CR-2", "SystemName": "Renamed", "DeploymentStatuses": {"a": "Installed"}},
+        {"ObjectId": "PT-CR-1", "SystemName": "CHILD", "DeploymentStatuses": {"a": "Installed"}},
+    ]
+    grouped = checker.put_rules_to_packs(records)
+    own = "Собственный контент"
+    assert rule_presence(grouped, own, "Example") == INSTALLED
+    assert rule_presence(grouped, own, "Local") == NOT_INSTALLED
+    assert grouped[own][1]["SystemName"] == "Renamed"
+    assert "CatalogName" not in records[1]
+    assert absent_expertise(grouped, json.loads(policies.read_bytes())) == {
+        "packages": [],
+        "rules": {},
+    }
+
+
+@pytest.mark.parametrize("field", ["@Host", "asset_id"])
+def test_missing_asset_reference_keeps_unmatched_rows(tmp_path, field):
+    from lib.asset import AssetWorker
+
+    worker = AssetWorker.__new__(AssetWorker)
+    worker.settings = SimpleNamespace(
+        mpx_host="example.test", reconnect_times=1, logging_level="INFO"
+    )
+    worker.logger = logging.getLogger("test")
+    worker.auth = MagicMock()
+    row = {field: "known" if field == "asset_id" else {"id": "known"}}
+    unmatched = [{field: None}, {}]
+    if field != "asset_id":
+        unmatched.append({field: {"id": None}})
+    worker.auth.session.get.return_value = MagicMock(
+        status_code=200, json=lambda: {"records": [row, *unmatched]}
+    )
+    assets, missing = worker.take_assets("mock", tmp_path, field, {}, [field])
+    assert list(assets) == ["known"]
+    assert missing == unmatched
+    assert json.loads((tmp_path / "!take_no_asset_ids.json").read_bytes()) == unmatched
+
+
+def test_exclusion_only_filter_is_valid(caplog):
+    policies = EventPolicies.__new__(EventPolicies)
+    policies.logger = logging.getLogger("test")
+    assert policies.check_policies_type(None, "^excluded$") == ([], ["^excluded$"])
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    "reason, expected",
+    [
+        ("core.assetsPdql.unexpectedSelectionPath.error", 2),
+        ("core.assetsPdql.invalidAliasAttribute.error", 2),
+        ("core.assetsPdql.other.error", 1),
+    ],
+)
+def test_asset_model_fallback_is_specific_and_bounded(tmp_path, reason, expected):
+    from lib.asset import AssetWorker
+
+    settings = SimpleNamespace(
+        mpx_host="example.test",
+        reconnect_times=1,
+        logging_level="INFO",
+        dl_mode=False,
+        event_policies=".*",
+    )
+    auth = MagicMock()
+    worker = AssetWorker(
+        settings,
+        auth,
+        logging.getLogger("test"),
+        None,
+        "group",
+        {"PDQL": "current", "PDQL_fallback": ["leg", "acy"], "group": "-1"},
+    )
+    sent = []
+
+    def reject(**kwargs):
+        sent.append(kwargs["json"]["pdql"])
+        return MagicMock(status_code=400, json=lambda: {"errors": [{"error": {"type": reason}}]})
+
+    auth.session.post.side_effect = reject
+    assert not worker.create_pdql_token(tmp_path)[0]
+    assert sent == ["current", "legacy"][:expected]

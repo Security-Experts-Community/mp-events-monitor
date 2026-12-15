@@ -1,5 +1,6 @@
-1) Заполните файл конфигурации окружения на основе `configs/example.config.env` и сохраните копию как `configs/.config.env` 
+Nomos CLI для MaxPatrol SIEM
 
-2) откройте любую консоль (cmd \ powershell) и ПЕРЕЙДИТЕ В ПАПКУ СО СКРИПТОМ в ней
-
-3) вызовите оттуда Nomos.exe
+Создайте configs\.config.env по образцу configs\example.config.env.
+Укажите HOST и PERSONAL_TOKEN, сохраните старые отчёты отдельно и запустите .\NomosCLI.exe.
+Программа выгрузит базу знаний, построит связи и начнёт проверку.
+Подробности и примеры есть в README.md и README_CLI.md.

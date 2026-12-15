@@ -102,7 +102,13 @@ class KB_Checker:
             folder = unicodedata.normalize("NFKC", rec.get("FolderPath") or "")
             fallback = folder.split("/")[0] or "Собственный контент"
             pack = getattr(self, "package_by_id", {}).get(rec.get("ObjectId"), fallback)
-            grouped[pack].append({k: v for k, v in rec.items() if k != "FolderPath"})
+            entry = {k: v for k, v in rec.items() if k != "FolderPath"}
+            # Имя из экспорта может отличаться от SystemName даже при одном ObjectId.
+            # Сохраняем обе версии и используем для связи с политиками имя из БЗ.
+            name = getattr(self, "rule_names_by_id", {}).get(rec.get("ObjectId"))
+            if name:
+                entry["CatalogName"] = name
+            grouped[pack].append(entry)
 
         grouped = dict(grouped)
 
@@ -611,7 +617,9 @@ class KB_Checker:
 
         catalog = configs_dir / "catalog.json"
         if catalog.is_file():
-            self.package_by_id = json.loads(catalog.read_text(encoding="utf-8"))["packages"]
+            exported = json.loads(catalog.read_text(encoding="utf-8"))
+            self.package_by_id = exported["packages"]
+            self.rule_names_by_id = exported.get("rule_names", {})
         expertise_dict = self.put_rules_to_packs(all_corrs)
         table_dict = self.put_rules_to_packs(all_tables["Rows"])
 

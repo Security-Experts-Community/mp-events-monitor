@@ -2,3 +2,4 @@
 # Обычный запуск требует только requirements.txt.
 -r requirements.txt
 pyinstaller>=6.10
+tzdata

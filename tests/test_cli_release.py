@@ -56,6 +56,8 @@ class TestReleaseLayout:
         assert ".config.env" in readme
         assert "configs" in readme
         assert fake_exe.name in readme
+        for name in ("README.md", "README_CLI.md", "LICENSE"):
+            assert (target / name).read_bytes() == (ROOT / name).read_bytes()
 
     def test_rebuild_does_not_mix_with_previous(self, release, fake_exe, tmp_path):
         target_dir = tmp_path / "NomosCLI_test"

@@ -142,6 +142,19 @@
             "То есть, из домена собирается информация о серверах и склеивается с активами по FQDN, это позволяет найти сервера в закрытых или удаленных сегментах."
         ],
         "PDQL": [
+            "select(    ActiveDirectory.Domains.Name as name,     ActiveDirectory.Domains.Computers.DnsHostName as ",
+            "DnsHostName,     ActiveDirectory.Domains.Computers.DomainRole,    ActiveDirectory.domains.computers.@Id as ",
+            "computer_id,    ActiveDirectory.domains.objectSid as domain_sid) | filter(    ",
+            "ActiveDirectory.Domains.Computers.DomainRole like '%Domain Server%') | join(    ",
+            "select(ActiveDirectory.domains.objectSid as domain_sid,    ActiveDirectory.domains.groups.SamAccountName as ",
+            "gr_name,    ActiveDirectory.domains.groups.@AllComputers as mem_id)    as gr, gr.domain_sid = domain_sid and ",
+            "gr.mem_id = computer_id)| join(select (@host, host.@description, host.fqdn, host.osname, host.osversion, ",
+            "host.@audittime, host.@ScanningInfo.Type, host.@ScanningInfo.Status) | filter(host.@ScanningInfo.Type = ",
+            "'Audit') as H,     H.host.fqdn = DnsHostName) | select(name, DnsHostName, compactunique(gr.gr_name) as groups, ",
+            "H.@host, H.host.@description, H.host.fqdn, H.host.osname, H.host.osversion, H.host.@audittime, ",
+            "H.host.@ScanningInfo.Status) | calc(TotalDays(now() - H.host.@AuditTime) as dur_audit) "
+        ],
+        "PDQL_fallback": [
             "select(",
             "    ActiveDirectory.Domains.Name as name, ",
             "    ActiveDirectory.Domains.Computers.DnsHostName as DnsHostName, ",
@@ -171,6 +184,17 @@
             "На активе должны быть логи согласно политике sw AD mecm (event_src.title = 'mecm')"
         ],
         "PDQL": [
+            "select(    ActiveDirectory.domains.name as dname, ActiveDirectory.domains.groups.objectsid as gr_sid,     ",
+            "ActiveDirectory.domains.groups.SamAccountName as gr_name,     ActiveDirectory.domains.groups.@AllComputers as ",
+            "mem_id) | filter(    gr_name match \"^(SMS( |_)|SCCM.*Servers)\") | UNIQUE() | join(    select(      ",
+            "ActiveDirectory.domains.Name as name,       ActiveDirectory.domains.computers.SamAccountName as computer_name,  ",
+            "     ActiveDirectory.domains.computers.@Id as computer_id,       ActiveDirectory.domains.computers.dnsHostName ",
+            "as dnsHostName    ) as gr,     gr.computer_id = mem_id) | filter(gr.computer_name like '%$') | select (dname, ",
+            "gr.computer_name as mem_name, gr_name, gr.dnsHostName) | join(select (@host, host.@description, host.fqdn, ",
+            "host.@audittime, host.@ScanningInfo.Type, host.@ScanningInfo.Status) | filter(host.@ScanningInfo.Type = ",
+            "'Audit') as H,     H.host.fqdn = gr.dnsHostName) | calc(TotalDays(now() - H.host.@AuditTime) as dur_audit) "
+        ],
+        "PDQL_fallback": [
             "select(",
             "    ActiveDirectory.domains.name as dname, ActiveDirectory.domains.groups.objectsid as gr_sid, ",
             "    ActiveDirectory.domains.groups.SamAccountName as gr_name, ",
@@ -201,6 +225,19 @@
             "То есть, из домена собирается информация о компьютерах и склеивается с активами по FQDN, это позволяет найти компьютеры в закрытых или удаленных сегментах."
         ],
         "PDQL": [
+            "select(    ActiveDirectory.Domains.Name as name,     ActiveDirectory.Domains.Computers.DnsHostName as ",
+            "DnsHostName,     ActiveDirectory.Domains.Computers.DomainRole,    ActiveDirectory.domains.computers.@Id as ",
+            "computer_id,    ActiveDirectory.domains.objectSid as domain_sid) |filter(    ",
+            "ActiveDirectory.Domains.Computers.DomainRole like '%Domain Workstation%') | join(    ",
+            "select(ActiveDirectory.domains.objectSid as domain_sid,    ActiveDirectory.domains.groups.SamAccountName as ",
+            "gr_name,    ActiveDirectory.domains.groups.@AllComputers as mem_id)    as gr, gr.domain_sid = domain_sid and ",
+            "gr.mem_id = computer_id)| join(select (@host, host.@description, host.fqdn, host.@audittime, ",
+            "host.@ScanningInfo.Type, host.@ScanningInfo.Status) | filter(host.@ScanningInfo.Type = 'Audit') as H,     ",
+            "H.host.fqdn = DnsHostName) | select(name, DnsHostName, compactunique(gr.gr_name) as groups, H.@host, ",
+            "H.host.@description, H.host.@audittime, H.host.@ScanningInfo.Status) | calc(TotalDays(now() - ",
+            "H.host.@AuditTime) as dur_audit) "
+        ],
+        "PDQL_fallback": [
             "select(",
             "    ActiveDirectory.Domains.Name as name, ",
             "    ActiveDirectory.Domains.Computers.DnsHostName as DnsHostName, ",
@@ -309,6 +346,24 @@
             "с данных активов должны собираться события s ksc (event_src.title = 'security_center')"
         ],
         "PDQL": [
+            "filter(host.softs<KasperskySecurityCenter>)| select(@Host, host.@id as asset_id, ",
+            "host.softs<KasperskySecurityCenter> as ksc, host.@audittime) | calc(TotalDays(now() - host.@AuditTime) as ",
+            "dur_audit)| join(select(host.@id, host.@ScanningInfo.Type, host.@ScanningInfo.Status) | ",
+            "filter(host.@ScanningInfo.Type = 'Audit') as Sc, Sc.host.@id = asset_id)  | ",
+            "join(filter(host.softs<KasperskySecurityCenter> and host.softs<SQLInstance>) | select(host.@id, ",
+            "Host.Softs<SQLInstance>.@fulltype as fulltype, Host.Softs<SQLInstance>.Databases.DBName as DBName) | ",
+            "filter(DBName = null or DBName = 'KAV') | unique()  as MSSQL, MSSQL.host.@id = asset_id)| ",
+            "join(filter(host.softs<KasperskySecurityCenter> and host.softs<PostgreSQL>) | select(host.@id, ",
+            "Host.Softs<PostgreSQL>.@fulltype as fulltype, Host.Softs<PostgreSQL>.Instances.Databases.Name as DBName) | ",
+            "filter(DBName = null or DBName = 'KAV') | unique()  as PG, PG.host.@id = asset_id)| ",
+            "join(filter(host.softs<KasperskySecurityCenter> and host.softs<Software:MySQLCore:Server>) | select(host.@id, ",
+            "Host.Softs<Software:MySQLCore:Server>.@fulltype as fulltype, ",
+            "Host.Softs<Software:MySQLCore:Server>.Instances.Databases.DBName as DBName) | filter(DBName = null or DBName = ",
+            "'KAV') | unique() as MySQL, MySQL.host.@id = asset_id)| calc(MSSQL.fulltype + ' | ' + PG.fulltype + ' | ' + ",
+            "MySQL.fulltype as DB_fulltype)| calc(MSSQL.DBName + ' | ' + PG.DBName + ' | ' + MySQL.DBName as DBName)| ",
+            "select(@host, asset_id, ksc, Sc.host.@ScanningInfo.Status, host.@audittime, dur_audit, DB_fulltype, DBName)"
+        ],
+        "PDQL_fallback": [
             "filter(host.softs<KasperskySecurityCenter>)",
             "| select(@Host, host.@id as asset_id, host.softs<KasperskySecurityCenter> as ksc, host.@audittime) | calc(TotalDays(now() - host.@AuditTime) as dur_audit)",
             "| join(select(host.@id, host.@ScanningInfo.Type, host.@ScanningInfo.Status) | filter(host.@ScanningInfo.Type = 'Audit') as Sc, Sc.host.@id = asset_id)  ",
@@ -336,6 +391,18 @@
             "На активе должны быть логи согласно политике sw AD CS (события из журнала certification_authority - event_src.subsys = 'certification_authority')"
         ],
         "PDQL": [
+            "select(    ActiveDirectory.domains.name as dname, ActiveDirectory.domains.objectSid as domain_sid,     ",
+            "ActiveDirectory.domains.groups.objectsid as gr_sid,     ActiveDirectory.domains.groups.SamAccountName as ",
+            "gr_name,     ActiveDirectory.domains.groups.@AllComputers as mem_id) | calc(domain_sid+'-517' as sid_cert_pub) ",
+            "| filter(gr_sid = sid_cert_pub) | UNIQUE() | join(select(      ActiveDirectory.domains.Name as name,       ",
+            "ActiveDirectory.domains.computers.SamAccountName as computer_name,       ActiveDirectory.domains.computers.@Id ",
+            "as computer_id,      ActiveDirectory.domains.computers.dnsHostName as dnsHostName) as gr, gr.computer_id = ",
+            "mem_id) | filter(gr.computer_name like '%$') | select(dname, gr.computer_name as mem_name, gr_name, ",
+            "gr.dnsHostName) | join(select(@host, host.@description, host.fqdn, host.@audittime, host.@ScanningInfo.Type, ",
+            "host.@ScanningInfo.Status) | filter(host.@ScanningInfo.Type = 'Audit') as H, H.host.fqdn = gr.dnsHostName) | ",
+            "calc(TotalDays(now() - H.host.@AuditTime) as dur_audit)"
+        ],
+        "PDQL_fallback": [
             "select(",
             "    ActiveDirectory.domains.name as dname, ActiveDirectory.domains.objectSid as domain_sid, ",
             "    ActiveDirectory.domains.groups.objectsid as gr_sid, ",
@@ -365,6 +432,17 @@
             "На активе должны быть логи согласно политикам sw AD exchange (event_src.title = 'exchange') и sw AD iis (event_src.title = 'internet_information_services')"
         ],
         "PDQL": [
+            "select(    ActiveDirectory.domains.name as dname, ActiveDirectory.domains.groups.objectsid as gr_sid,     ",
+            "ActiveDirectory.domains.groups.SamAccountName as gr_name,     ActiveDirectory.domains.groups.@AllComputers as ",
+            "mem_id) | filter(gr_name like \"Exchange Servers\") | UNIQUE() | join(    select(      ",
+            "ActiveDirectory.domains.Name as name,       ActiveDirectory.domains.computers.SamAccountName as computer_name,  ",
+            "     ActiveDirectory.domains.computers.@Id as computer_id,       ActiveDirectory.domains.computers.dnsHostName ",
+            "as dnsHostName) as gr, gr.computer_id = mem_id) | filter(gr.computer_name like '%$') | select (dname, ",
+            "gr.computer_name as mem_name, gr_name, gr.dnsHostName) | join(select(@host, host.@description, host.fqdn, ",
+            "host.@audittime, host.@ScanningInfo.Type, host.@ScanningInfo.Status) | filter(host.@ScanningInfo.Type = ",
+            "'Audit') as H,     H.host.fqdn = gr.dnsHostName) | calc(TotalDays(now() - H.host.@AuditTime) as dur_audit)"
+        ],
+        "PDQL_fallback": [
             "select(",
             "    ActiveDirectory.domains.name as dname, ActiveDirectory.domains.groups.objectsid as gr_sid, ",
             "    ActiveDirectory.domains.groups.SamAccountName as gr_name, ",
@@ -396,6 +474,17 @@
             "На активе должны быть логи согласно политике sw rds (события из журналов terminalservices)"
         ],
         "PDQL": [
+            "select(    ActiveDirectory.domains.name as dname, ActiveDirectory.domains.groups.objectsid as     gr_sid, ",
+            "ActiveDirectory.domains.groups.SamAccountName as     gr_name, ActiveDirectory.domains.groups.@AllComputers as   ",
+            "  mem_id) | filter(gr_sid in [\"S-1-5-32-561\", \"S-1-5-32-575\", \"S-1-5-32-577\"]) | UNIQUE() | join(select(      ",
+            "ActiveDirectory.domains.Name as name,       ActiveDirectory.domains.computers.SamAccountName as computer_name,  ",
+            "     ActiveDirectory.domains.computers.@Id as computer_id,       ActiveDirectory.domains.computers.dnsHostName ",
+            "as dnsHostName    ) as gr, gr.computer_id = mem_id) | filter(gr.computer_name like '%$') | select(dname, ",
+            "gr.computer_name as mem_name, gr.name, gr.dnsHostName) | join(    select (@host, host.@description, host.fqdn, ",
+            "host.@audittime, host.@ScanningInfo.Type, host.@ScanningInfo.Status) | filter(host.@ScanningInfo.Type = ",
+            "'Audit') as H,     H.host.fqdn = gr.dnsHostName) | calc(TotalDays(now() - H.host.@AuditTime) as dur_audit)"
+        ],
+        "PDQL_fallback": [
             "select(",
             "    ActiveDirectory.domains.name as dname, ActiveDirectory.domains.groups.objectsid as ",
             "    gr_sid, ActiveDirectory.domains.groups.SamAccountName as ",
