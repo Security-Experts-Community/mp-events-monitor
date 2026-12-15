@@ -32,3 +32,5 @@ Nomos_Код-ревью.md
 Nomos_План_рефакторинга.md
 kb_content/
 *.kb
+out_sources/
+*.partial/

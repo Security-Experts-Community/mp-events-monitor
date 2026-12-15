@@ -73,6 +73,7 @@ OPTIONAL_IMPORTS = {
 # Имя пакета на PyPI отличается от имени модуля
 MODULE_TO_PACKAGE = {
     "yaml": "pyyaml",
+    "dotenv": "python-dotenv",
     "pydantic_settings": "pydantic-settings",
     "datalake_client": "datalake-client",
 }
@@ -85,7 +86,7 @@ CONDITIONAL_STDLIB = {"tomllib"}
 
 def _third_party_imports() -> dict[str, set[str]]:
     stdlib = set(sys.stdlib_module_names) | CONDITIONAL_STDLIB
-    local = {"nomos", "Nomos", "lib", "tools", "envcheck", "webcheck", "conftest", "procs"}
+    local = {"nomos", "Nomos", "NomosSources", "lib", "tools", "envcheck", "webcheck", "conftest", "procs"}
     # прототип импортирует соседние модули lib/ без пакета
     local |= {p.stem for p in (ROOT / "lib").glob("*.py")}
     found: dict[str, set[str]] = {}

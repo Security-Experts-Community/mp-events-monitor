@@ -148,7 +148,7 @@ def _trim_pyproject(path: Path) -> None:
         if stripped.startswith("# Веб-слой"):
             continue
         if stripped.startswith("py-modules"):
-            line = 'py-modules = ["Nomos"]'
+            line = 'py-modules = ["Nomos", "NomosSources"]'
         # область линта: файла веб-точки входа в срезе нет
         line = line.replace('"nomos_web.py", ', "")
         result.append(line)
@@ -157,7 +157,9 @@ def _trim_pyproject(path: Path) -> None:
 
 def _skip(path: Path, root: Path) -> bool:
     relative = path.relative_to(root)
-    if any(part in SKIP_DIRS for part in relative.parts):
+    if any(part in SKIP_DIRS or part.endswith(".partial") for part in relative.parts):
+        return True
+    if "out_sources" in relative.parts or relative.name.startswith("NomosSources_") and relative.suffix.lower() in {".xlsx", ".log"}:
         return True
     return relative.name == ".config.env" or relative.suffix.lower() == ".kb"
 
