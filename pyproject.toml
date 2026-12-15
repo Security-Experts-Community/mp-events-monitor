@@ -21,6 +21,7 @@ dependencies = [
     # Конфигурация
     "pydantic>=2.11,<3",
     "pydantic-settings>=2.11,<3",
+    "python-dotenv>=1.0,<2",
     "PyYAML>=6.0",
     # Вывод/прогресс (legacy, уходит на этапах 1–5)
     "xlsxwriter>=3.2,<4",
@@ -50,7 +51,7 @@ dev = [
 ]
 
 [tool.setuptools]
-py-modules = ["Nomos"]
+py-modules = ["Nomos", "NomosSources"]
 
 [tool.setuptools.packages.find]
 include = ["nomos*", "lib*"]
