@@ -157,7 +157,9 @@ def save(path, payload):
     temp.replace(path)
 
 
-def collect(session, host, start, end, verify, timeout, minutes, folder, pause=0.25):
+def collect(
+    session, host, start, end, verify, timeout, minutes, folder, pause=0.25, *, progress=None
+):
     folder = Path(folder)
     folder.mkdir(exist_ok=True, parents=True)
     if (end - start) // (minutes * 60) > 1_048_571:
@@ -170,14 +172,21 @@ def collect(session, host, start, end, verify, timeout, minutes, folder, pause=0
     def read(lo, hi, statement, limit):
         operation = "COUNT(*)" if statement == CONTROL else f"группировка до {limit}"
         log.info("SIEM %s · %s — %s UTC", operation, stamp(lo), stamp(hi))
+        if progress:
+            progress(i, len(windows), "COUNT(*)" if statement == CONTROL else "Группировка")
         time.sleep(pause)
         return aggregate(session, host, lo, hi, verify, timeout, statement, limit)
 
     for i, (lo, hi) in enumerate(windows):
+        began = time.monotonic()
         path = folder / f"{lo}-{hi}.part"
+        if progress:
+            progress(i, len(windows), "Подготовка")
         log.info("[%d/%d] %s — %s UTC", i + 1, len(windows), stamp(lo), stamp(hi))
         part = None
         if path.exists():
+            if progress:
+                progress(i, len(windows), "Восстановление")
             try:
                 payload = checkpoint(path)
                 if payload["window"] == [start, lo, hi, host]:
@@ -185,7 +194,8 @@ def collect(session, host, start, end, verify, timeout, minutes, folder, pause=0
                     log.info("Восстановлен подтверждённый интервал")
             except (ValueError, OSError, KeyError, TypeError, EOFError):
                 log.warning("Повреждённая точка будет пересобрана")
-        if part is None:
+        restored = part is not None
+        if not restored:
             get_interval = interval
             for attempt in range(3):
                 try:
@@ -206,11 +216,22 @@ def collect(session, host, start, end, verify, timeout, minutes, folder, pause=0
                         raise RuntimeError(
                             "Интервал не подтверждён. Итоговый отчёт не создан. Используйте resume."
                         ) from exc
+                    if progress:
+                        progress(i, len(windows), f"Повтор {attempt + 2}/3")
                     time.sleep(5 * (attempt + 1))
+            if progress:
+                progress(i, len(windows), "Сохранение")
             save(path, {"window": [start, lo, hi, host], "rows": list(part.items())})
         total = sum(v[0] for v in part.values())
         audit.append((lo, hi, total))
         log.info("Сверено. Записей без повторов на границе: %d", total)
         summarize(({"groups": list(k), "values": v} for k, v in part.items()), report, lo, hi)
+        if progress:
+            progress(
+                i + 1,
+                len(windows),
+                "Из кэша" if restored else "Сверено",
+                None if restored else time.monotonic() - began,
+            )
         del part
     return report, audit

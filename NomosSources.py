@@ -16,8 +16,10 @@ import requests
 from dotenv import dotenv_values
 from urllib3.exceptions import InsecureRequestWarning
 
+from nomos.source_auth import authenticate, credentials, logout
 from nomos.source_collect import checkpoint, collect, save
 from nomos.source_eps import stamp
+from nomos.source_progress import ProgressConsole
 from nomos.source_report import save_report
 
 
@@ -83,7 +85,9 @@ def run(argv):
         example = config.with_name("example.sources.env")
         if not example.exists():
             example.write_text(
-                "HOST=siem.example.org\nPERSONAL_TOKEN=\n# time_delta_hours=1\n", encoding="utf-8"
+                "HOST=siem.example.org\nPERSONAL_TOKEN=\n"
+                "# LOGIN=user@example.org\n# PASSWORD=\n# time_delta_hours=1\n",
+                encoding="utf-8",
             )
     env = {
         str(k).lower(): v
@@ -91,18 +95,16 @@ def run(argv):
         if v
     }
     env.update({k.lower(): v for k, v in os.environ.items() if v})
+    if any(
+        arg.lstrip("-").split("=")[0].lower() in {"password", "personal_token", "mc_token"}
+        for arg in argv
+    ):
+        raise ValueError("Секреты нельзя передавать через аргументы запуска.")
     args = options(argv, env)
     host = (env.get("mpx_host") or env.get("host") or "").strip()
-    token = (env.get("personal_token") or env.get("mc_token") or "").strip()
-    if (
-        not re.fullmatch(r"[a-zA-Z0-9._-]+", host)
-        or not token
-        or not token.isascii()
-        or any(c.isspace() for c in token)
-    ):
-        raise ValueError(
-            "Заполните HOST (без https:// и порта) и PERSONAL_TOKEN в configs/.config.env."
-        )
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+", host):
+        raise ValueError("Укажите HOST без https:// и порта в configs/.config.env.")
+    auth = credentials(env)
     now = int(time.time())
     end = now - args.lag_minutes * 60
     if args.resume:
@@ -154,11 +156,12 @@ def run(argv):
             ),
         )
     log = logging.getLogger("NomosSources")
+    console = ProgressConsole()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
         handlers=[
-            logging.StreamHandler(),
+            console,
             logging.FileHandler(folder / (name + ".log"), encoding="utf-8"),
         ],
     )
@@ -168,25 +171,39 @@ def run(argv):
         log.warning("Проверка TLS отключена для этого запуска.")
         requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
     with requests.Session() as session:
-        session.trust_env = False
-        session.headers["Authorization"] = "Bearer " + token
-        data, audit = collect(
-            session,
-            host,
-            start,
-            end,
-            verify,
-            args.siem_request_timeout,
-            args.chunk_minutes,
-            partial,
-        )
-    log.info(
-        "Устройств: %d, источников: %d, записей: %d", len(data.nodes), len(data.sources), data.total
-    )
-    if not data.total:
-        log.warning("В указанном интервале нет доступных записей. Проверьте права и срок хранения.")
-    log.info("Формирую книгу Excel")
-    save_report(dest, data, host, start, end, audit)
+        try:
+            session.trust_env = False
+            if not auth[0]:
+                log.info("Вход в MaxPatrol по логину и паролю")
+            authenticate(session, host, auth, verify, args.siem_request_timeout)
+            with console.live() as progress:
+                data, audit = collect(
+                    session,
+                    host,
+                    start,
+                    end,
+                    verify,
+                    args.siem_request_timeout,
+                    args.chunk_minutes,
+                    partial,
+                    progress=progress,
+                )
+            log.info(
+                "Устройств: %d, источников: %d, записей: %d",
+                len(data.nodes),
+                len(data.sources),
+                data.total,
+            )
+            if not data.total:
+                log.warning(
+                    "В указанном интервале нет доступных записей. Проверьте права и срок хранения."
+                )
+            log.info("Формирую книгу Excel")
+            save_report(dest, data, host, start, end, audit)
+        except (Exception, KeyboardInterrupt):
+            if not auth[0]:
+                logout(session, host, verify)
+            raise
     if not args.resume:
         try:
             for lo, hi, _ in audit:
