@@ -45,9 +45,20 @@ READ_ME = """Nomos CLI
 
 Перед первым запуском заполните доступ к MaxPatrol:
 скопируйте configs\\example.config.env в configs\\.config.env
-и впишите MPX_HOST и токен.
+и впишите HOST и PERSONAL_TOKEN.
+Сохраните предыдущие отчёты отдельно. По умолчанию out очищается.
+Описание работы с правилами заказчика и разбор результатов есть в README.md.
 
-Папка configs\\ должна лежать рядом с исполняемым файлом.
+При запуске программа создаст недостающие шаблоны configs\\ рядом с EXE.
+Python, pip, 7-Zip и подключение к интернету не нужны.
+Запуск без аргументов каждый раз выгружает БЗ, строит связи и начинает проверку.
+Для работы с SIEM нужен доступ к стенду. Отправка отчётов наружу отключена.
+    {exe} kb_mode=refresh              обновить экспертизу перед прогоном
+    {exe} kb_mode=auto kb_only=true    подготовить конфиги без прогона
+    {exe} kb_mode=offline kb_file=content.kb kb_only=true   без сети и пароля
+Для экспорта нужны права в БЗ и доверенный сертификат на порту 8091.
+Состав правил, пакетов и списков зависит от выгрузки. Условия поиска событий
+задаются в configs\\policy_queries.json. Неоднозначные связи требуют сверки.
 Отчёты появятся в out\\, журналы — в logs\\, там же рядом.
 
 Отладка:
@@ -129,10 +140,17 @@ def assemble(exe: Path, target_dir: Path) -> Path:
 
     copied = 0
     for path in sorted((ROOT / "configs").iterdir()):
-        if not path.is_file() or path.name == ".config.env":
+        if not path.is_file() or path.name not in {
+            "asset_ids.txt", "assets_filters.json", "bad_asset_file.json", "dynamic_groups.txt",
+            "event_policies.json", "example.config.env", "packages_names.json",
+            "policy_queries.json", "subrules.json", "table_filters.json", "table_mapping.json",
+        }:
             continue  # секрет заполняется на месте
         shutil.copy2(path, target_dir / "configs" / path.name)
         copied += 1
+    for name in ("README.md", "README_CLI.md", "LICENSE"):
+        if (ROOT / name).is_file():
+            shutil.copy2(ROOT / name, target_dir / name)
     (target_dir / "README.txt").write_text(
         READ_ME.format(exe=exe.name, built=datetime.now().strftime("%Y-%m-%d %H:%M")),
         encoding="utf-8",

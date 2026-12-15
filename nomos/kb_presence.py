@@ -51,7 +51,9 @@ def rule_presence(kb_installed: Mapping, pack: str, rule: str) -> str:
     if items is None:
         return ABSENT_PACK
     for item in items:
-        if item.get("SystemName") == rule:
+        # Каталог связывает имя из конфигурации с записью API по ObjectId.
+        # Для статических конфигов сохраняем прежний поиск по SystemName.
+        if item.get("CatalogName", item.get("SystemName")) == rule:
             return INSTALLED if (item.get("DeploymentStatuses") or {}) else NOT_INSTALLED
     return ABSENT_RULE
 

@@ -1,3 +1,4 @@
+import sys
 import asyncio
 import json
 import logging
@@ -467,7 +468,7 @@ class EventsWorker:
                 time.sleep(10)
         if not closed:
             self.logger.error(f"{excel_file.workbook.filename} not created. Skipping.")
-        if Path(".bot.json").is_file():
+        if not getattr(sys, "frozen", False) and Path(".bot.json").is_file():
             try:
                 from .test_bot import start_work_bot
 

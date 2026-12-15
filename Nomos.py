@@ -12,6 +12,16 @@ ensure_supported_python()
 # с исполняемым файлом, откуда бы его ни запустили
 if getattr(sys, "frozen", False):
     os.chdir(os.path.dirname(os.path.abspath(sys.executable)))
+    from pathlib import Path
+
+    # Поставка одним файлом: дополняем только отсутствующие шаблоны.
+    defaults = Path(sys._MEIPASS) / "defaults"
+    Path("configs").mkdir(exist_ok=True)
+    for template in defaults.iterdir():
+        target = Path("configs") / template.name
+        if not target.exists():
+            with target.open("xb") as handle:
+                handle.write(template.read_bytes())
 
 import asyncio
 import json
@@ -31,9 +41,8 @@ from lib.get_token import MPXAuthenticator
 from lib.kb_checker import KB_Checker
 from lib.policies_checker import EventPolicies
 from lib.settings_checker import Settings, check_group_id
-from lib.test_bot import archive_upload
 from lib.xlsx_unified import XlsxUnited
-from nomos import init_debug_harness
+from nomos import init_debug_harness, kb_content
 from nomos.autofinish import finalize_last_run
 from nomos.errors import FilterExecutionError
 from nomos.domain import dump_unified_report, merge_asset_statistics
@@ -77,12 +86,15 @@ class MaxPatrolEventsMonitor:
         self.logger.info(
             f"Settings checked. Accepted script mode: {self.settings.mode}"
         )
+        self.auth = MPXAuthenticator(self.logger)
+        if not (self.settings.kb_only and self.settings.kb_mode == "offline"):
+            self.auth.authenticate(self.settings)
+        if kb_content.use_export(self.settings):
+            self.settings.event_policies_file = kb_content.prepare(self.settings, self.auth)
         self.policies = EventPolicies(
             self.settings.event_policies_file, logger=self.logger
         )
         self.policies.check_policies()
-        self.auth = MPXAuthenticator(self.logger)
-        self.auth.authenticate(self.settings)
         self.statistic = {
             "common": {"host": self.settings.mpx_host, "run_id": self.run_id},
             "asset_file": str(self.settings.asset_filters_file),
@@ -316,9 +328,7 @@ class MaxPatrolEventsMonitor:
                 continue
 
             self.statistic["|Asset_filters|"][assets_filter] = aw.statistic
-            self.statistic["|Asset_filters|"][assets_filter]["PDQL"] = assets_filters[
-                assets_filter
-            ]["PDQL"]
+            self.statistic["|Asset_filters|"][assets_filter]["PDQL"] = aw.pdql
         return assets_filters
 
     def unified_report(self, assets_filters, bad_assets={}):
@@ -363,6 +373,9 @@ if __name__ == "__main__":
     _run_failed = False
     try:
         mem = MaxPatrolEventsMonitor()
+        if mem.settings.kb_only:
+            print(f"Готово: {mem.settings.event_policies_file.parent.resolve()}")
+            sys.exit(0)
         if not (mem.settings.out_folder / "bad_assets.json").exists():
             processor = MaxPatrolPDQL(mem.settings, mem.logger, mem.auth)
             processor.process_bad_assets(processor.asset_filters())
@@ -419,33 +432,37 @@ if __name__ == "__main__":
             mem.logger.info(f"Dump telemetry file in {stat_file_path.absolute()}")
             json.dump(mem.statistic, stat, ensure_ascii=False, indent=4)
 
-        if mem.settings.telemetry != "no":
-            archive_upload(stat_file_path)
-            mem.logger.info(
-                f"File {stat_file_path.absolute()} was sent to storage.ptsecurity.com"
-            )
-        if mem.settings.telemetry == "all":
-            archive_upload(mem.settings.out_folder, stat_file_path)
-            mem.logger.info(
-                f"Folder {mem.settings.out_folder.absolute()} was sent to storage.ptsecurity.com"
-            )
-        if mem.settings.telemetry == "no":
-            user_choice = (
-                input("Upload archive to storage.ptsecurity.com? (Y/N): ").strip().upper()
-            )
-            if user_choice == "Y":
-                report_type = (
-                    input("Short or full report? (F - full / other - simplified): ")
-                    .strip()
-                    .upper()
+        if getattr(sys, "frozen", False):
+            mem.logger.info("Готово. Отчёты сохранены в %s", mem.settings.out_folder.resolve())
+        else:
+            from lib.test_bot import archive_upload
+            if mem.settings.telemetry != "no":
+                archive_upload(stat_file_path)
+                mem.logger.info(
+                    f"File {stat_file_path.absolute()} was sent to storage.ptsecurity.com"
                 )
+            if mem.settings.telemetry == "all":
+                archive_upload(mem.settings.out_folder, stat_file_path)
+                mem.logger.info(
+                    f"Folder {mem.settings.out_folder.absolute()} was sent to storage.ptsecurity.com"
+                )
+            if mem.settings.telemetry == "no":
+                user_choice = (
+                    input("Upload archive to storage.ptsecurity.com? (Y/N): ").strip().upper()
+                )
+                if user_choice == "Y":
+                    report_type = (
+                        input("Short or full report? (F - full / other - simplified): ")
+                        .strip()
+                        .upper()
+                    )
 
-                if report_type == "F":
-                    archive_upload(mem.settings.out_folder, stat_file_path)
-                else:
-                    archive_upload(stat_file_path)
-    except SystemExit:
-        _run_failed = True
+                    if report_type == "F":
+                        archive_upload(mem.settings.out_folder, stat_file_path)
+                    else:
+                        archive_upload(stat_file_path)
+    except SystemExit as exc:
+        _run_failed = exc.code not in (0, None)
         raise
     except BaseException:
         _run_failed = True

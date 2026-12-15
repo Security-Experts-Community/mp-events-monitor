@@ -168,6 +168,7 @@ class MPXAuthenticator:
         return connected
 
     def add_proxy(self, settings: Settings):
+        self.session.trust_env = False
         if settings.proxy_host and settings.proxy_port:
             if settings.proxy_user and settings.proxy_password:
                 self.session.proxies.update(

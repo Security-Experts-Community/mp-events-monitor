@@ -76,6 +76,8 @@ class AssetWorker:
         self.policies = policies
         self.filter_name = filter_name
         self.pdql = filter_settings["PDQL"]
+        fallback = filter_settings.get("PDQL_fallback")
+        self.pdql_fallback = "".join(fallback) if isinstance(fallback, list) else fallback
         self.default_politics_whitelist = filter_settings.get(
             "default_politics_whitelist"
         )
@@ -364,6 +366,21 @@ class AssetWorker:
                             break
                     return response, fields, asset_id_field, all_search_values
                 elif response_temp.status_code == 400:
+                    # Старые версии модели AM хранят членство в группах и базы
+                    # СУБД по другим путям. Меняем только явно заданный запрос.
+                    fallback = getattr(self, "pdql_fallback", None)
+                    if fallback and fallback != self.pdql and any(
+                        (item.get("error") or {}).get("type") in {
+                            "core.assetsPdql.unexpectedSelectionPath.error",
+                            "core.assetsPdql.invalidAliasAttribute.error",
+                        }
+                        for item in response_temp.json().get("errors", [])
+                    ):
+                        self.logger.info("Фильтр %s: пробуем PDQL_fallback для другой модели AM", self.filter_name)
+                        self.pdql = data["pdql"] = fallback
+                        self.pdql_fallback = None
+                        retry_num = 0
+                        continue
                     self.logger.error(
                         f"Error in self.pdql: {self.pdql}. Check self.pdql and rerun"
                     )
@@ -509,12 +526,12 @@ class AssetWorker:
                                         ].remove(hostname)
                         if not all_search_values[all_search_attr]:
                             all_search_values.pop(all_search_attr)
-                asset_id = None
-                if asset_id_field == "asset_id" and asset["asset_id"]:
-                    asset_id = asset["asset_id"]
-                elif asset_id_field != "asset_id" and asset[asset_id_field]["id"]:
-                    asset_id = asset[asset_id_field]["id"]
-                else:
+                # При внешнем соединении AM может вернуть null вместо assetInfo.
+                value = asset.get(asset_id_field)
+                asset_id = value if asset_id_field == "asset_id" else (
+                    value.get("id") if isinstance(value, dict) else None
+                )
+                if not asset_id:
                     no_assets.append(asset)
                 if asset_id:
                     if asset_id not in asset_dict.keys():

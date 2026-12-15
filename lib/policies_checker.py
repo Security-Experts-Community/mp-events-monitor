@@ -73,6 +73,8 @@ class EventPolicies:
     def check_policies_type(self, pol_blacklist=None, pol_whitelist=None):
         if type(pol_blacklist) is str:
             pol_blacklist = [pol_blacklist]
+        elif pol_blacklist is None:
+            pol_blacklist = []
         elif type(pol_blacklist) is not list:
             self.logger.error(
                 f"problem in filtering one of default_politics_blacklist is not a list or str. "

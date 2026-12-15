@@ -57,7 +57,7 @@ echo "Ставлю зависимости"
 "$VENV_PYTHON" -m pip install -r requirements.txt --quiet
 # Сборщик прогоняет тесты, значит нужен pytest и остальное из [dev]
 "$VENV_PYTHON" -m pip install -e ".[dev]" --quiet
-"$VENV_PYTHON" -m pip install pyinstaller --quiet
+"$VENV_PYTHON" -m pip install -r requirements_build.txt --quiet  # pyinstaller, tzdata
 
 echo "Собираю поставку"
 "$VENV_PYTHON" tools/make_cli_release.py "$@"
