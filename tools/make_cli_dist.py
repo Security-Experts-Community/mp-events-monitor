@@ -63,7 +63,7 @@ WEB_ONLY_TESTS = [
 WEB_ONLY_REQUIREMENTS = ("fastapi", "uvicorn", "starlette", "httpx")
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".ruff_cache", "build", "dist",
-             "out", "logs", "debug", "golden", "web_inputs", ".venv"}
+             "out", "logs", "debug", "golden", "web_inputs", ".venv", "kb_content"}
 
 CLI_README = """# Nomos CLI
 
@@ -236,7 +236,7 @@ def _skip(path: Path, root: Path) -> bool:
     relative = path.relative_to(root)
     if any(part in SKIP_DIRS for part in relative.parts):
         return True
-    return relative.name == ".config.env"
+    return relative.name == ".config.env" or relative.suffix.lower() == ".kb"
 
 
 def build(target: Path, keep_fixtures: bool = False) -> Path:

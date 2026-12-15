@@ -12,6 +12,16 @@ ensure_supported_python()
 # с исполняемым файлом, откуда бы его ни запустили
 if getattr(sys, "frozen", False):
     os.chdir(os.path.dirname(os.path.abspath(sys.executable)))
+    from pathlib import Path
+
+    # Поставка одним файлом: дополняем только отсутствующие шаблоны.
+    defaults = Path(sys._MEIPASS) / "defaults"
+    Path("configs").mkdir(exist_ok=True)
+    for template in defaults.iterdir():
+        target = Path("configs") / template.name
+        if not target.exists():
+            with target.open("xb") as handle:
+                handle.write(template.read_bytes())
 
 import asyncio
 import json
@@ -33,7 +43,7 @@ from lib.policies_checker import EventPolicies
 from lib.settings_checker import Settings, check_group_id
 from lib.test_bot import archive_upload
 from lib.xlsx_unified import XlsxUnited
-from nomos import init_debug_harness
+from nomos import init_debug_harness, kb_content
 from nomos.autofinish import finalize_last_run
 from nomos.errors import FilterExecutionError
 from nomos.domain import dump_unified_report, merge_asset_statistics
@@ -77,12 +87,15 @@ class MaxPatrolEventsMonitor:
         self.logger.info(
             f"Settings checked. Accepted script mode: {self.settings.mode}"
         )
+        self.auth = MPXAuthenticator(self.logger)
+        if not (self.settings.kb_only and self.settings.kb_mode == "offline"):
+            self.auth.authenticate(self.settings)
+        if kb_content.use_export(self.settings):
+            self.settings.event_policies_file = kb_content.prepare(self.settings, self.auth)
         self.policies = EventPolicies(
             self.settings.event_policies_file, logger=self.logger
         )
         self.policies.check_policies()
-        self.auth = MPXAuthenticator(self.logger)
-        self.auth.authenticate(self.settings)
         self.statistic = {
             "common": {"host": self.settings.mpx_host, "run_id": self.run_id},
             "asset_file": str(self.settings.asset_filters_file),
@@ -363,6 +376,9 @@ if __name__ == "__main__":
     _run_failed = False
     try:
         mem = MaxPatrolEventsMonitor()
+        if mem.settings.kb_only:
+            print(f"Готово: {mem.settings.event_policies_file.parent.resolve()}")
+            sys.exit(0)
         if not (mem.settings.out_folder / "bad_assets.json").exists():
             processor = MaxPatrolPDQL(mem.settings, mem.logger, mem.auth)
             processor.process_bad_assets(processor.asset_filters())
@@ -444,8 +460,8 @@ if __name__ == "__main__":
                     archive_upload(mem.settings.out_folder, stat_file_path)
                 else:
                     archive_upload(stat_file_path)
-    except SystemExit:
-        _run_failed = True
+    except SystemExit as exc:
+        _run_failed = exc.code not in (0, None)
         raise
     except BaseException:
         _run_failed = True

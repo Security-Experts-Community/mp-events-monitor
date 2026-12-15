@@ -47,7 +47,14 @@ READ_ME = """Nomos CLI
 скопируйте configs\\example.config.env в configs\\.config.env
 и впишите MPX_HOST и токен.
 
-Папка configs\\ должна лежать рядом с исполняемым файлом.
+При запуске программа создаст недостающие шаблоны configs\\ рядом с EXE.
+Первый прогон выгружает БЗ стенда, следующие читают кеш.
+    {exe} kb_mode=refresh              обновить экспертизу перед прогоном
+    {exe} kb_mode=auto kb_only=true    подготовить конфиги без прогона
+    {exe} kb_mode=offline kb_file=content.kb kb_only=true   без сети и пароля
+Для экспорта нужны права в БЗ и доверенный сертификат на порту 8091.
+Состав правил, пакетов и списков зависит от выгрузки. Условия поиска событий
+задаются в configs\\policy_queries.json. Неоднозначные связи требуют сверки.
 Отчёты появятся в out\\, журналы — в logs\\, там же рядом.
 
 Отладка:
@@ -129,7 +136,11 @@ def assemble(exe: Path, target_dir: Path) -> Path:
 
     copied = 0
     for path in sorted((ROOT / "configs").iterdir()):
-        if not path.is_file() or path.name == ".config.env":
+        if not path.is_file() or path.name not in {
+            "asset_ids.txt", "assets_filters.json", "bad_asset_file.json", "dynamic_groups.txt",
+            "event_policies.json", "example.config.env", "packages_names.json",
+            "policy_queries.json", "subrules.json", "table_filters.json", "table_mapping.json",
+        }:
             continue  # секрет заполняется на месте
         shutil.copy2(path, target_dir / "configs" / path.name)
         copied += 1

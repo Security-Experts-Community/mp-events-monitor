@@ -99,24 +99,10 @@ class KB_Checker:
         grouped = defaultdict(list)
 
         for rec in items:
-            if "FolderPath" in rec.keys() and rec["FolderPath"] is not None:
-                folder = (
-                    unicodedata.normalize("NFKC", rec["FolderPath"])
-                    .encode("cp1251", errors="replace")
-                    .decode("cp1251")
-                )
-                rest = {
-                    k: (
-                        unicodedata.normalize("NFKC", v)
-                        .encode("cp1251", errors="replace")
-                        .decode("cp1251")
-                        if isinstance(v, str)
-                        else v
-                    )
-                    for k, v in rec.items()
-                    if k != "FolderPath"
-                }
-                grouped[folder.rsplit("/")[0]].append(rest)
+            folder = unicodedata.normalize("NFKC", rec.get("FolderPath") or "")
+            fallback = folder.split("/")[0] or "Собственный контент"
+            pack = getattr(self, "package_by_id", {}).get(rec.get("ObjectId"), fallback)
+            grouped[pack].append({k: v for k, v in rec.items() if k != "FolderPath"})
 
         grouped = dict(grouped)
 
@@ -213,7 +199,7 @@ class KB_Checker:
             headers=self.auth.headers,
             verify=False,
             cookies=self.auth.cookies,
-            timeout=1000000,
+            timeout=(10, 120),
         )
         get_resp = False
         if response_temp.status_code == 200:
@@ -405,20 +391,30 @@ class KB_Checker:
             self.settings.mpx_host
         )
 
-        response_temp = self.auth.session.post(
-            url=url,
-            headers=self.auth.headers,
-            verify=False,
-            json=query,
-            cookies=self.auth.cookies,
-            timeout=1000000,
-        )
-        if response_temp.status_code == 201:
-            return response_temp.json()
-        else:
-            raise RuntimeError(
-                f"GET content failed: {response_temp.status_code} – {response_temp.text}"
+        rows = []
+        seen = set()
+        while True:
+            response = self.auth.session.post(
+                url=url, headers=self.auth.headers, verify=False, json=query,
+                cookies=self.auth.cookies, timeout=(10, 180),
             )
+            if response.status_code not in (200, 201):
+                raise RuntimeError(f"Список объектов {type_}: HTTP {response.status_code}")
+            body = response.json()
+            page = body["Rows"]
+            if not page:
+                break
+            if page[0]["ObjectId"] in seen:
+                raise RuntimeError(f"Повтор страницы объектов {type_}")
+            seen.add(page[0]["ObjectId"])
+            rows.extend(page)
+            query["skip"] = len(rows)
+            total = body.get("TotalCount", body.get("Total", body.get("Count")))
+            if isinstance(total, int) and len(rows) >= total:
+                break
+            if total is None and len(page) < amount:
+                break
+        return {**body, "Rows": rows}
 
     def get_original_item_ids(self, content, name_set):
         if name_set is not None:
@@ -609,27 +605,17 @@ class KB_Checker:
 
         self.logger.info(f"В сиеме есть конвейеры: {current_conveyors}")
 
-        all_corrs = self.get_content_by_type("Correlation", 10000)["Rows"]
+        all_corrs = self.get_content_by_type("Correlation", 1000)["Rows"]
 
         self.logger.info("Восстанавливаем структуру пакетов экспертизы")
 
+        catalog = configs_dir / "catalog.json"
+        if catalog.is_file():
+            self.package_by_id = json.loads(catalog.read_text(encoding="utf-8"))["packages"]
         expertise_dict = self.put_rules_to_packs(all_corrs)
         table_dict = self.put_rules_to_packs(all_tables["Rows"])
 
         combined_dict = self.merge_dicts(expertise_dict, table_dict)
-
-        keys_to_delete = []
-        for expert_pack, items in combined_dict.items():
-            only_custom = True
-            for item in items:
-                if "PT-" in item["ObjectId"]:
-                    only_custom = False
-                    break
-            if only_custom:
-                keys_to_delete.append(expert_pack)
-
-        for key in keys_to_delete:
-            del combined_dict[key]
 
         with (Path(self.settings.out_folder) / "KB_struct.json").open(
             "w", encoding="utf-8"
@@ -645,7 +631,6 @@ class KB_Checker:
             for item in combined_dict[expert_pack]:
                 if (
                     item["GeneralDeploymentStatus"] != "Installed"
-                    and "PT-" in item["ObjectId"]
                 ):
                     temp_list.append(item["SystemName"])
             if temp_list != []:
@@ -702,7 +687,7 @@ class KB_Checker:
         )
         closed_manual = asyncio.run(inc_info.check_all_inc(closed_incidents))
         self.logger.info("Cправились найти ручные инцы {}".format(len(closed_manual)))
-        workbook = xlsxwriter.Workbook(report_file)
+        workbook = xlsxwriter.Workbook(report_file, {"strings_to_formulas": False})
 
         green_format = workbook.add_format({"bg_color": "#73c021"})
         red_format = workbook.add_format({"bg_color": "#dc1319"})
@@ -721,9 +706,10 @@ class KB_Checker:
 
         worksheet.write(1, 0, "Пакет экспертизы", header_format)
         worksheet.write(1, 1, "Имя табличного списка", header_format)
-        worksheet.merge_range(
-            0, 2, 0, 2 + len(current_conveyors) - 1, "Конвейеры", header_format
-        )
+        if len(current_conveyors) > 1:
+            worksheet.merge_range(0, 2, 0, 1 + len(current_conveyors), "Конвейеры", header_format)
+        elif current_conveyors:
+            worksheet.write(0, 2, "Конвейеры", header_format)
         worksheet.write(
             1, 2 + len(current_conveyors), "Изменялся вручную", header_format
         )
@@ -819,6 +805,7 @@ class KB_Checker:
                         for item in combined_dict[expert_pack]:
                             if (
                                 item["SystemName"] == tables_to_assets[tbl_name]
+                                and current_conveyors
                                 and item["GeneralDeploymentStatus"] == "Installed"
                             ):
                                 curr_siem_id = self.ptkb_id_to_siem_id(
@@ -949,7 +936,7 @@ class KB_Checker:
                     replaced_table,
                 )
 
-        with open("out/table_mapping_filled.json", "w", encoding="utf-8") as f_out:
+        with (self.settings.out_folder / "table_mapping_filled.json").open("w", encoding="utf-8") as f_out:
             f_out.write(json.dumps(rules_to_tables, indent=4))
 
 

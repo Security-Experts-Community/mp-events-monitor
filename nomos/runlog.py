@@ -127,7 +127,6 @@ def init_run_logging(
     console.setLevel(getattr(logging, level.upper(), logging.INFO))
     console.setFormatter(text_formatter)
     console.addFilter(redacting)
-    root.addHandler(console)
 
     text_file = logging.FileHandler(logs_dir / "nomos.log", encoding="utf-8")
     text_file.setLevel(logging.DEBUG)
@@ -140,6 +139,8 @@ def init_run_logging(
     jsonl_file.setFormatter(_JsonlFormatter())
     jsonl_file.addFilter(redacting)
     root.addHandler(jsonl_file)
+    # При выделении текста в старой консоли Windows вывод может блокироваться.
+    root.addHandler(console)
 
     logging.getLogger("nomos.runlog").info(f"run_id={run_id}; журналы в {logs_dir.resolve()}")
     return run_id

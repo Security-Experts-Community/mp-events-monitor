@@ -100,6 +100,12 @@ class Settings(BaseSettings, **base_params):
         default="Assets_filters",
         description='Режим работы скрипта (см. раздел "Режимы работы")',
     )
+    kb_mode: Literal["auto", "refresh", "offline"] = Field(
+        default="auto", description="Источник БЗ: кеш стенда, новая выгрузка или архив"
+    )
+    kb_file: Optional[FilePath] = Field(default=None, description="Архив .kb или .zip для offline")
+    kb_only: bool = Field(default=False, description="Только подготовить конфиги без прогона")
+    kb_verify_tls: bool = Field(default=True, description="Проверять сертификат при экспорте БЗ")
     kb_check_mode: bool = Field(
         default=True,
         validation_alias=AliasChoices("k", "kb_check", "kb_check_mode"),
@@ -156,7 +162,7 @@ class Settings(BaseSettings, **base_params):
         description="Путь к файлу с запросами к активам, являющимися некорректными",
     )
     mpx_host: str = Field(
-        description="FQDN MaxPatrol", validation_alias=AliasChoices("mpx_host", "host")
+        default="", description="FQDN MaxPatrol", validation_alias=AliasChoices("mpx_host", "host")
     )
     personal_token: Optional[SecretStr] = Field(
         default=None,
@@ -218,11 +224,19 @@ class Settings(BaseSettings, **base_params):
         "политики и тексты их запросов) в журнал и в out/query_fixtures.json",
     )
     model_config = SettingsConfigDict(
-        env_file=Path("configs/.config.env"), extra="allow"
+        env_file=Path("configs/.config.env"), extra="allow", hide_input_in_errors=True
     )
 
     @model_validator(mode="after")
     def validate_secrets(self):
+        if (self.kb_mode == "offline") != (self.kb_file is not None):
+            raise ValueError("Для kb_mode=offline укажите kb_file. В других режимах уберите kb_file.")
+        if self.kb_only and self.kb_mode == "offline":
+            return self
+        if not self.mpx_host.strip():
+            raise ValueError("Для подключения заполните HOST")
+        if self.kb_file and self.kb_file.resolve().is_relative_to(self.out_folder.resolve()):
+            raise ValueError("Перенесите архив БЗ за пределы очищаемой папки отчётов")
         if self.personal_token:
             self.login = None
             self.password = None
@@ -246,6 +260,8 @@ class Settings(BaseSettings, **base_params):
 
     @model_validator(mode="after")
     def valid_group_and_folder_prepare(self):
+        if self.kb_only:
+            return self
         if not check_group_id(self.mpx_group, "in configs/.config.env mpx_group"):
             sys.exit(1)
         logging.basicConfig(level=self.logging_level)
