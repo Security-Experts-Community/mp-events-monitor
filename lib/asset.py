@@ -373,6 +373,7 @@ class AssetWorker:
                         (item.get("error") or {}).get("type") in {
                             "core.assetsPdql.unexpectedSelectionPath.error",
                             "core.assetsPdql.invalidAliasAttribute.error",
+                            "core.assetsPdql.unknownAlias.error",
                         }
                         for item in response_temp.json().get("errors", [])
                     ):

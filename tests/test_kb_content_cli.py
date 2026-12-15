@@ -371,6 +371,7 @@ def test_exclusion_only_filter_is_valid(caplog):
     [
         ("core.assetsPdql.unexpectedSelectionPath.error", 2),
         ("core.assetsPdql.invalidAliasAttribute.error", 2),
+        ("core.assetsPdql.unknownAlias.error", 2),
         ("core.assetsPdql.other.error", 1),
     ],
 )
@@ -402,3 +403,64 @@ def test_asset_model_fallback_is_specific_and_bounded(tmp_path, reason, expected
     auth.session.post.side_effect = reject
     assert not worker.create_pdql_token(tmp_path)[0]
     assert sent == ["current", "legacy"][:expected]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_2_AD_Domain_Servers_by_domain",
+        "_2_AD_SCCM_by_domain",
+        "_2_AD_WorkStation",
+        "_3_AD_CS_by_domain",
+        "_3_AD_Exchange_by_domain",
+        "_3_AD_RDS_RDG_by_domain",
+    ],
+)
+def test_unknown_allcomputers_alias_reads_assets_via_sid(tmp_path, name):
+    from lib.asset import AssetWorker
+
+    config = json.loads((ROOT / "configs/assets_filters.json").read_bytes())[name]
+    primary = "".join(config["PDQL"])
+    fallback = "".join(config["PDQL_fallback"])
+    start = primary.index("@AllComputers")
+    error = {
+        "type": "core.assetsPdql.unknownAlias.error",
+        "alias": "allcomputers",
+        "start": start,
+        "end": start + len("@AllComputers") - 1,
+    }
+    settings = SimpleNamespace(
+        mpx_host="example.test", reconnect_times=1, logging_level="INFO", dl_mode=False
+    )
+    auth = MagicMock()
+    worker = AssetWorker(
+        settings,
+        auth,
+        logging.getLogger("test"),
+        None,
+        name,
+        {**config, "PDQL": primary, "group": "-1"},
+    )
+    sent = []
+
+    def respond(**kwargs):
+        sent.append(kwargs["json"]["pdql"])
+        if len(sent) == 1:
+            return MagicMock(status_code=400, json=lambda: {"errors": [{"error": error}]})
+        return MagicMock(
+            status_code=200,
+            json=lambda: {"token": "retry", "fields": [{"name": "H.@Host", "type": "assetInfo"}]},
+        )
+
+    auth.session.post.side_effect = respond
+    auth.session.get.return_value = MagicMock(
+        status_code=200, json=lambda: {"records": [{"H.@Host": {"id": "known"}}]}
+    )
+    assets, fields, missing = worker.work(tmp_path)
+    assert sent == [primary, fallback]
+    assert "groups.allmembers.objectsid" in fallback.lower()
+    assert "@allcomputers" not in fallback.lower()
+    assert auth.session.get.call_args.kwargs["params"]["pdqlToken"] == "retry"
+    assert list(assets) == ["known"]
+    assert fields == ["H.@Host"]
+    assert not missing
